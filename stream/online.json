@@ -3,6 +3,8 @@
 	"firebase_api_key": "AIzaSyBpEYB5zp1iCGGeTzBiro4fDw-jwm5slEI",
 	"firebase_project_id": "rustyard-bb63f",
 	"google_client_id": "186551185915-6vsqji0pfs5l8vhu2bhgjkt8d51gkuv8.apps.googleusercontent.com",
+	"_apple": "Mit Apple anmelden: Services ID aus dem Apple-Entwicklerkonto (docs/KONTEN.md, Abschnitt Apple). Leer = kein Knopf auf der Anmeldeseite.",
+	"apple_service_id": "",
 	"login_page": "https://rustyard-bb63f.web.app/login.html",
 	"_legal": "Datenschutz und Impressum (Knoepfe in den Einstellungen, Seiten aus tools/web/site, docs/WEBSEITEN.md).",
 	"privacy_page": "https://rustyard-bb63f.web.app/datenschutz.html",

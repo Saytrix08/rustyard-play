@@ -10,6 +10,10 @@
 	  sie dort ab. Wer nur einen Link untergeschoben bekommt, gibt damit nichts frei.
 	- ?delete=1: Konto loeschen ohne App (Pflicht fuer Google Play, Adresse delete.html leitet hierher).
 	  Nach der Anmeldung loescht die Seite den Cloud-Spielstand (saves/<uid>) und das Konto, wie im Spiel.
+	  Mit &return=... dahinter gibt es danach den Knopf „Zurueck zum Spiel“.
+	Apple (plan/aenderungen/2026-12-24-mit-apple-anmelden.md): Fenster von Apples eigenem Skript, das nur geladen
+	wird, wenn in online.json `apple_service_id` steht; ohne den Eintrag gibt es den Knopf nicht. Beim Loeschen gibt
+	die Seite auch die Verknuepfung bei Apple zurueck (accounts:revokeToken, verlangt Apple).
 	Google: Anmeldung ueber Googles eigene Seite (Weiterleitung, kein Popup), das ID-Token geht an
 	Firebase (signInWithIdp). E-Mail: Firebase Auth direkt. Kein Firebase-SDK noetig.
 	Zeilen mit data-legal (Link zum Datenschutz) nehmen build_site.sh und publish_web.sh heraus, wo es die Seite nicht gibt.
@@ -34,6 +38,8 @@
 	.red { background: var(--red); color: #14161c; }
 	.google { background: #fff; color: #1f1f1f; display: flex; align-items: center; justify-content: center; gap: 10px; }
 	.google svg { width: 20px; height: 20px; }
+	.apple { background: #fff; color: #000; display: flex; align-items: center; justify-content: center; gap: 10px; }
+	.apple svg { width: 20px; height: 20px; margin-top: -3px; }
 	.or { display: flex; align-items: center; gap: 10px; color: var(--gray); margin: 18px 0; font-size: 14px; }
 	.or::before, .or::after { content: ""; flex: 1; height: 2px; background: var(--panel); }
 	label { display: block; font-size: 14px; color: var(--gray); margin: 0 0 4px; }
@@ -65,6 +71,10 @@
 			<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.2C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.6 28.7c-.5-1.5-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.2C1 16.6 0 20.2 0 24s1 7.4 2.7 10.9l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.2 1.5-5 2.3-8.2 2.3-6.2 0-11.5-4.1-13.4-9.8l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>
 			<span data-t="google">Mit Google anmelden</span>
 		</button>
+		<button class="apple hidden" id="apple" type="button">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#000" d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>
+			<span data-t="apple">Mit Apple anmelden</span>
+		</button>
 		<div class="or" data-t="or">oder mit E-Mail</div>
 		<form id="mail" autocomplete="on">
 			<label for="email" data-t="email">E-Mail</label>
@@ -90,11 +100,14 @@
 	'use strict';
 	var STATE_KEY = 'rustyard_login_state';
 	var HANDOFF_KEY = 'rustyard_login';
+	var APPLE_JS = 'https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js';
+	// So lange gilt der Code von Apple zum Zurueckgeben der Verknuepfung (5 Minuten, hier etwas weniger)
+	var APPLE_CODE_MS = 280 * 1000;
 	var de = (navigator.language || 'de').toLowerCase().indexOf('de') === 0;
 	var T = de ? {} : {
 		title: 'Account',
 		intro: 'Sign in or create an account. Your save then lives in the cloud and you can keep playing on any device.',
-		google: 'Sign in with Google', or: 'or with email', email: 'Email', password: 'Password (at least 6 characters)',
+		google: 'Sign in with Google', apple: 'Sign in with Apple', or: 'or with email', email: 'Email', password: 'Password (at least 6 characters)',
 		signin: 'Sign in', signup: 'Create account', reset: 'Forgot password?', back: 'Back to the game',
 		erase: 'Delete account for good', keep: 'Cancel', privacy: 'Privacy policy',
 		pin: 'Code from the app (6 digits)',
@@ -103,6 +116,12 @@
 	var M = {
 		wait: ['Einen Moment …', 'One moment …'],
 		redirect: ['Weiter zu Google …', 'Going to Google …'],
+		apple_wait: ['Weiter im Fenster von Apple …', 'Continue in the Apple window …'],
+		apple_load: ['Apple ist gerade nicht erreichbar. Bitte lade die Seite neu.', 'Apple cannot be reached right now. Please reload the page.'],
+		apple_cancelled: ['Anmeldung mit Apple abgebrochen.', 'Apple sign-in cancelled.'],
+		apple_state: ['Die Anmeldung mit Apple ist abgelaufen. Bitte nochmal versuchen.', 'The Apple sign-in expired. Please try again.'],
+		apple_again: ['Zur Sicherheit bitte noch einmal mit Apple anmelden. Gelöscht ist noch nichts.', 'For your security, please sign in with Apple once more. Nothing has been deleted yet.'],
+		other_login: ['Für diese E-Mail gibt es schon ein Konto. Melde dich so an: %s.', 'This email already has an account. Please sign in with: %s.'],
 		done_web: ['Angemeldet als %s. Zurück ins Spiel …', 'Signed in as %s. Back to the game …'],
 		done_app: ['Angemeldet als %s. Wechsle jetzt zurück in die App, die Anmeldung kommt dort von selbst an. Kommt nichts an, stimmte der Code nicht: Starte die Anmeldung in der App dann neu.', 'Signed in as %s. Switch back to the app now, it picks up the sign-in by itself. If nothing arrives, the code was wrong: start the sign-in in the app again.'],
 		need_pin: ['Bitte zuerst den Code aus der App eintragen (6 Ziffern).', 'Please enter the code from the app first (6 digits).'],
@@ -124,10 +143,11 @@
 		OPERATION_NOT_ALLOWED: ['Diese Anmeldeart ist noch nicht freigeschaltet.', 'This sign-in method is not enabled yet.'],
 		network: ['Keine Verbindung. Bitte nochmal versuchen.', 'No connection. Please try again.'],
 		del_title: ['Konto löschen', 'Delete account'],
-		del_intro: ['Hier löschst du dein Konto bei Rustyard Tycoon, auch ohne die App. Melde dich dazu an. Gelöscht werden sofort und endgültig: das Konto (E-Mail-Adresse bzw. Verknüpfung mit Google) und dein Spielstand in der Cloud. Der Spielstand auf deinen Geräten bleibt, bis du das Spiel deinstallierst oder ihn im Spiel unter Einstellungen zurücksetzt. In der App geht das Löschen auch unter Einstellungen → Konto.',
-			'Delete your Rustyard Tycoon account here, even without the app. Sign in first. Deleted right away and for good: the account (email address or Google link) and your cloud save. The save on your devices stays until you uninstall the game or reset it under Settings in the game. In the app you can also delete the account under Settings → Account.'],
+		del_intro: ['Hier löschst du dein Konto bei Rustyard Tycoon, auch ohne die App. Melde dich dazu an. Gelöscht werden sofort und endgültig: das Konto (E-Mail-Adresse bzw. Verknüpfung mit Google oder Apple) und dein Spielstand in der Cloud. Der Spielstand auf deinen Geräten bleibt, bis du das Spiel deinstallierst oder ihn im Spiel unter Einstellungen zurücksetzt. In der App geht das Löschen auch unter Einstellungen → Konto.',
+			'Delete your Rustyard Tycoon account here, even without the app. Sign in first. Deleted right away and for good: the account (email address or the link to Google or Apple) and your cloud save. The save on your devices stays until you uninstall the game or reset it under Settings in the game. In the app you can also delete the account under Settings → Account.'],
 		del_ask: ['Angemeldet als %s. Konto und Cloud-Spielstand jetzt endgültig löschen? Das lässt sich nicht rückgängig machen.', 'Signed in as %s. Delete the account and the cloud save for good now? This cannot be undone.'],
 		del_done: ['Dein Konto und dein Cloud-Spielstand sind gelöscht.', 'Your account and your cloud save have been deleted.'],
+		del_done_apple: ['Dein Konto und dein Cloud-Spielstand sind gelöscht. Die Verknüpfung bei Apple entfernst du bitte selbst: Einstellungen → dein Name → „Mit Apple anmelden“ → Rustyard Tycoon.', 'Your account and your cloud save have been deleted. Please remove the link at Apple yourself: Settings → your name → Sign in with Apple → Rustyard Tycoon.'],
 		del_kept: ['Nichts gelöscht.', 'Nothing deleted.'],
 		CREDENTIAL_TOO_OLD_LOGIN_AGAIN: ['Die Anmeldung ist zu alt. Bitte die Seite neu laden und nochmal anmelden.', 'The sign-in is too old. Please reload the page and sign in again.'],
 		other: ['Das hat nicht geklappt (%s).', 'That did not work (%s).']
@@ -161,17 +181,15 @@
 
 	// Ziel der Anmeldung: {link: Code} (App), {ret: Adresse} (Web, nur dieselbe Seite/Domain) oder {del: true} (Konto loeschen)
 	function targetFromQuery() {
-		if (params.get('delete')) { return { del: true }; }
+		var back = '';
+		try {
+			var url = new URL(params.get('return') || '', location.href);
+			if (params.get('return') && url.origin === location.origin) { back = url.href; }
+		} catch (e) { /* ungueltig */ }
+		if (params.get('delete')) { return back ? { del: true, ret: back } : { del: true }; }
 		var link = params.get('link');
 		if (link && /^[0-9a-f]{32}$/.test(link)) { return { link: link }; }
-		var ret = params.get('return');
-		if (ret) {
-			try {
-				var url = new URL(ret, location.href);
-				if (url.origin === location.origin) { return { ret: url.href }; }
-			} catch (e) { /* ungueltig */ }
-		}
-		return null;
+		return back ? { ret: back } : null;
 	}
 
 	// App-Anmeldung: Kurzcode aus dem Feld (nur Ziffern) in das Ziel uebernehmen. false = fehlt noch.
@@ -185,10 +203,13 @@
 	// Kennung des Eintrags in Firestore: die ersten 32 Hex-Zeichen von SHA-256("<Code>:<Kurzcode>"),
 	// genauso rechnet die App (CloudApi.link_doc_id).
 	function linkId(code, pin) {
-		return crypto.subtle.digest('SHA-256', new TextEncoder().encode(code + ':' + pin)).then(function (hash) {
+		return sha256(code + ':' + pin).then(function (hex) { return hex.slice(0, 32); });
+	}
+	function sha256(text) {
+		return crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)).then(function (hash) {
 			return Array.prototype.map.call(new Uint8Array(hash), function (b) {
 				return ('0' + b.toString(16)).slice(-2);
-			}).join('').slice(0, 32);
+			}).join('');
 		});
 	}
 
@@ -218,7 +239,16 @@
 	// Anmeldung fertig: an Web-Spiel oder App weitergeben (oder Loeschen bestaetigen lassen)
 	function finish(target, res, providerId) {
 		var who = res.email || '';
-		if (target.del) { askDelete(res); return; }
+		// Dieselbe E-Mail gehoert schon zu einer anderen Anmeldeart: Firebase schickt dann keine Anmeldung mit
+		if (!res.idToken) {
+			var names = (res.verifiedProvider || []).map(function (p) {
+				return p === 'google.com' ? 'Google' : p === 'apple.com' ? 'Apple' : de ? 'E-Mail und Passwort' : 'email and password';
+			});
+			busy(false);
+			show(names.length ? m('other_login', names.join(', ')) : m('EMAIL_EXISTS'), 'err');
+			return;
+		}
+		if (target.del) { askDelete(target, res); return; }
 		if (target.ret) {
 			localStorage.setItem(HANDOFF_KEY, JSON.stringify({
 				refresh_token: res.refreshToken, uid: res.localId, email: who, provider: providerId, at: Date.now()
@@ -251,7 +281,7 @@
 	}
 
 	// Konto loeschen: erst den Cloud-Spielstand (darf nur das Konto selbst), dann das Konto. Wie Account.delete_account().
-	function askDelete(res) {
+	function askDelete(target, res) {
 		busy(false);
 		show('');
 		document.getElementById('forms').classList.add('hidden');
@@ -264,17 +294,33 @@
 			show(m('del_kept'), 'ok');
 		};
 		document.getElementById('erase').onclick = function () {
+			// Der Code von Apple gilt nur 5 Minuten: zu lange gewartet, dann neu anmelden
+			if (res.appleCode && Date.now() - res.appleAt > APPLE_CODE_MS) {
+				document.getElementById('confirm').classList.add('hidden');
+				document.getElementById('forms').classList.remove('hidden');
+				show(m('apple_again'), 'err');
+				return;
+			}
 			lock(true);
 			show(m('wait'));
+			var unlinked = true;
 			var url = cfg.firestore_base + '/projects/' + encodeURIComponent(cfg.firebase_project_id)
 				+ '/databases/(default)/documents/saves/' + encodeURIComponent(res.localId);
 			fetch(url, { method: 'DELETE', headers: { 'Authorization': 'Bearer ' + res.idToken } }).then(function (r) {
 				if (!r.ok && r.status !== 404) { throw { code: 'save_' + r.status }; }
 			}, function () { throw { code: 'network' }; }).then(function () {
+				if (!res.appleCode) { return; }
+				// Scheitert das, wird das Konto trotzdem geloescht, und die Seite sagt, was noch zu tun ist. Ein Code gilt
+				// nur einmal: bei einem zweiten Versuch nicht noch einmal schicken.
+				var code = res.appleCode;
+				res.appleCode = '';
+				return revokeApple(code, res.idToken).catch(function () { res.appleLeft = true; });
+			}).then(function () {
+				unlinked = !res.appleLeft;
 				return auth('delete', { idToken: res.idToken });
 			}).then(function () {
 				document.getElementById('confirm').classList.add('hidden');
-				show(m('del_done'), 'ok');
+				show(m(unlinked ? 'del_done' : 'del_done_apple'), 'ok');
 			}).catch(function (err) {
 				lock(false);
 				show(m(err && err.code || 'other'), 'err');
@@ -292,6 +338,66 @@
 			client_id: cfg.google_client_id, redirect_uri: here, response_type: 'id_token',
 			scope: 'openid email profile', state: state, nonce: nonce, prompt: 'select_account'
 		}).toString();
+	}
+
+	// Apple: Fenster von Apples Skript. signIn() muss direkt im Tipp laufen (sonst sperrt Safari das Fenster), darum
+	// werden Skript, state und nonce vorher bereitgelegt und nach jedem Versuch erneuert.
+	var apple = null;
+	function prepareApple() {
+		var raw = randomHex(16), state = randomHex(16);
+		apple = null;
+		return Promise.all([loadApple(), sha256(raw)]).then(function (r) {
+			window.AppleID.auth.init({
+				clientId: cfg.apple_service_id, scope: 'email', redirectURI: here, state: state, nonce: r[1], usePopup: true
+			});
+			apple = { raw: raw, hash: r[1], state: state };
+		}).catch(function () { apple = null; });
+	}
+	var appleScript = null;
+	function loadApple() {
+		if (!appleScript) {
+			appleScript = new Promise(function (resolve, reject) {
+				var el = document.createElement('script');
+				el.src = APPLE_JS;
+				el.onload = function () { if (window.AppleID) { resolve(); } else { reject(); } };
+				el.onerror = reject;
+				document.head.appendChild(el);
+			});
+		}
+		return appleScript;
+	}
+	function startApple(target) {
+		if (!withPin(target)) { return; }
+		if (!apple) { show(m('apple_load'), 'err'); return; }
+		var used = apple;
+		busy(true);
+		show(m('apple_wait'));
+		window.AppleID.auth.signIn().then(function (data) {
+			var got = data && data.authorization || {};
+			if (!got.id_token || got.state !== used.state || decodeJwt(got.id_token).nonce !== used.hash) {
+				throw { code: 'apple_state' };
+			}
+			var at = Date.now();
+			show(m('wait'));
+			return auth('signInWithIdp', {
+				postBody: 'id_token=' + encodeURIComponent(got.id_token) + '&providerId=apple.com&nonce=' + used.raw,
+				requestUri: here, returnSecureToken: true, returnIdpCredential: true
+			}).then(function (res) {
+				res.appleCode = got.code || '';
+				res.appleAt = at;
+				finish(target, res, 'apple.com');
+			});
+		}).catch(function (err) {
+			// Apple meldet {error: 'popup_closed_by_user' | 'user_cancelled_authorize' | ...}
+			var code = err && err.error;
+			fail(code ? { code: /clos|cancel/.test(code) ? 'apple_cancelled' : code } : err);
+		}).then(prepareApple);
+	}
+	// Verknuepfung bei Apple zurueckgeben (Firebase tauscht den Code und widerruft den Zugang)
+	function revokeApple(code, idToken) {
+		return post(cfg.auth_base.replace(/\/v1$/, '/v2') + '/accounts:revokeToken?key=' + encodeURIComponent(cfg.firebase_api_key), {
+			providerId: 'apple.com', tokenType: 'CODE', token: code, idToken: idToken, redirectUri: here
+		});
 	}
 
 	function decodeJwt(token) {
@@ -325,6 +431,7 @@
 
 	function setup(target) {
 		document.getElementById('google').onclick = function () { startGoogle(target); };
+		document.getElementById('apple').onclick = function () { startApple(target); };
 		document.getElementById('mail').onsubmit = function (ev) {
 			ev.preventDefault();
 			emailAuth(target, 'signInWithPassword');
@@ -372,7 +479,16 @@
 		cfg = c;
 		if (!cfg.firebase_api_key || !cfg.firebase_project_id) { busy(true); show(m('not_set_up'), 'err'); return; }
 		document.getElementById('google').classList.toggle('hidden', !cfg.google_client_id);
-		document.querySelector('.or').classList.toggle('hidden', !cfg.google_client_id);
+		document.querySelector('.or').classList.toggle('hidden', !cfg.google_client_id && !cfg.apple_service_id);
+		if (cfg.apple_service_id) {
+			var button = document.getElementById('apple');
+			button.classList.remove('hidden');
+			// Auf Geraeten von Apple steht Apple zuerst
+			if (/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)) {
+				button.parentNode.insertBefore(button, document.getElementById('google'));
+			}
+			prepareApple();
+		}
 		var hash = new URLSearchParams(location.hash.slice(1));
 		var target = (hash.get('id_token') || hash.get('error')) ? handleGoogleReturn(hash) : targetFromQuery();
 		if (target && target.del) {
